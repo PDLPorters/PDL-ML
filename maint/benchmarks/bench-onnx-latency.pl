@@ -18,8 +18,16 @@ GetOptions(
 
 die "Provide --model <path-to-onnx-model>\n" unless $model_path && -f $model_path;
 
-my $eng   = PDL::ML::Engine::ONNX->new(model_path => $model_path, provider => $provider);
+my $eng   = PDL::ML::Engine::ONNX->load($model_path, device => $provider);
 my $input = sequence(float, 16);
+
+# run() takes ndarrays, run_dlpack() takes DLPack capsules
+my %input_for = (run => $input);
+if (eval { require PDL::ML::NDArray; 1 }) {
+    $input_for{run_dlpack} = PDL::ML::NDArray->from_pdl($input)->to_dlpack;
+} else {
+    warn "PDL::ML::NDArray could not be loaded, so run_dlpack() is not measured\n";
+}
 
 sub percentile {
     my ($sorted, $p) = @_;
@@ -29,12 +37,12 @@ sub percentile {
 }
 
 for my $mode (qw(run run_dlpack)) {
-    next unless $eng->can($mode);
-    $eng->$mode({ x => $input }) for 1 .. 10; # warmup
+    next unless exists $input_for{$mode};
+    $eng->$mode({ x => $input_for{$mode} }) for 1 .. 10; # warmup
     my @ms;
     for (1 .. $iters) {
         my $t0 = time();
-        $eng->$mode({ x => $input });
+        $eng->$mode({ x => $input_for{$mode} });
         push @ms, (time() - $t0) * 1000.0;
     }
     my @sorted = sort { $a <=> $b } @ms;
